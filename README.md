@@ -108,6 +108,7 @@ Prebuilt installers for every release are published automatically to the **[GitH
 - **Zero-Knowledge Relay**: Self-host our ultra-lightweight Go sync server (`server/`) with Docker.
 - **Real-Time WebSocket Sync**: Connected devices receive instant push notifications when changes occur on another machine.
 - **Safe Merging**: Sync merges incoming updates without overwriting locally trusted server fingerprints.
+- **Profiles**: Keep work and personal data fully separate on one machine. Each profile has its own hosts, keys, vault, master password and sync server (**Settings → General → Profiles**).
 
 ---
 

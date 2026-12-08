@@ -3,6 +3,7 @@ import { initReactI18next } from "react-i18next";
 import { en } from "./locales/en";
 import { id } from "./locales/id";
 import { zh } from "./locales/zh";
+import { profileStorageKey } from "../lib/profile";
 
 export const SUPPORTED_LANGUAGES = [
   { code: "en", label: "English", nativeName: "English" },
@@ -18,10 +19,13 @@ export const resources = {
   zh: { translation: zh },
 } as const;
 
-// Read persisted language from localStorage if available
+// Read persisted language from localStorage if available. Runs before the
+// settings store seeds a new profile, so fall back to the default profile's.
 function getInitialLanguage(): SupportedLanguage {
   try {
-    const raw = localStorage.getItem("termimus_settings");
+    const raw =
+      localStorage.getItem(profileStorageKey("termimus_settings")) ??
+      localStorage.getItem("termimus_settings");
     if (raw) {
       const parsed = JSON.parse(raw);
       if (

@@ -8,6 +8,7 @@ import { useTunnelStore } from "./useTunnelStore";
 import { useKnownHostsStore } from "./useKnownHostsStore";
 import { useWorkspaceStore } from "./useWorkspaceStore";
 import { useAiStore } from "./useAiStore";
+import { profileStorageKey } from "../lib/profile";
 
 export interface ConnectedDevice {
   id: string;
@@ -266,7 +267,8 @@ export const useSyncStore = create<SyncState>()(
       },
     }),
     {
-      name: "termimus_sync_config",
+      // Each profile has its own sync server and device identity.
+      name: profileStorageKey("termimus_sync_config"),
       version: 1,
       // Secrets go to the OS keyring (see loadSecrets/scheduleSaveSecrets), and
       // transient status must not survive a restart, so only persist config.

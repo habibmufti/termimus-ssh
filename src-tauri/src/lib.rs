@@ -2,6 +2,7 @@ pub mod ai;
 pub mod biometric;
 pub mod commands;
 pub mod db;
+pub mod profile;
 pub mod pty;
 pub mod sftp;
 pub mod ssh;
@@ -21,7 +22,11 @@ use vault::VaultManager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let db = Arc::new(Database::new().expect("Failed to initialize SQLite database"));
+    let profiles = Arc::new(profile::ProfileStore::system());
+    let active_profile = Arc::new(profiles.resolve_active());
+    let db = Arc::new(
+        Database::open(&active_profile.database_path()).expect("Failed to initialize SQLite database"),
+    );
     let vault = Arc::new(VaultManager::new());
     let ssh = Arc::new(SessionManager::new());
     let sftp = Arc::new(SftpManager::new());
@@ -29,12 +34,24 @@ pub fn run() {
     let pty = Arc::new(PtyManager::new());
     let ai = Arc::new(ai::AiClient::new());
 
-    let state = AppState { db, vault, ssh, sftp, tunnel, pty, ai };
+    // The frontend scopes its own persisted profile data (e.g. sync config in
+    // localStorage) by this id; it must be known before any store hydrates.
+    let profile_init_script = format!(
+        "window.__TERMIMUS_PROFILE_ID__ = {};",
+        serde_json::to_string(&active_profile.id).expect("profile id serializes")
+    );
+
+    let state = AppState { db, vault, ssh, sftp, tunnel, pty, ai, profile: active_profile, profiles };
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("termimus-profile")
+                .js_init_script(profile_init_script)
+                .build(),
+        )
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             commands::vault_status,
@@ -118,6 +135,11 @@ pub fn run() {
             commands::sync_get_devices,
             commands::sync_secrets_save,
             commands::sync_secrets_load,
+            commands::profile_list,
+            commands::profile_create,
+            commands::profile_rename,
+            commands::profile_delete,
+            commands::profile_switch,
             commands::ai_provider_list,
             commands::ai_provider_get_active,
             commands::ai_provider_save,

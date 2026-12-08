@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Profiles** — keep separate sets of hosts, keys, snippets, vault, security
+  settings and sync server on one machine, e.g. Work and Personal, so data from
+  one never syncs into the other. Manage them in **Settings → General →
+  Profiles**; switching restarts the app, and the vault unlock prompt at
+  startup lets you pick a profile directly. The lock screen does not: a locked
+  session must be unlocked before switching. (closes #92)
+
 ## [0.10.0] - 2026-11-26
 
 ### Added

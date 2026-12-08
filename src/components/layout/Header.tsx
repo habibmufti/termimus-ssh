@@ -19,12 +19,14 @@ import {
   CopyPlus,
   Laptop,
   Lock,
+  Users,
 } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useShallow } from "zustand/react/shallow";
 import { useSessionStore, SshTab } from "../../stores/useSessionStore";
 import { useSettingsStore } from "../../stores/useSettingsStore";
 import { useSyncStore } from "../../stores/useSyncStore";
+import { useProfileStore, useActiveProfileName } from "../../stores/useProfileStore";
 import { useHostStore } from "../../stores/useHostStore";
 import { useVaultStore } from "../../stores/useVaultStore";
 import { useRightPanelStore } from "../../stores/useRightPanelStore";
@@ -611,6 +613,9 @@ export function Header({
           </button>
         )}
 
+        {/* Active profile (only shown once there is more than one) */}
+        <HeaderProfileBadge onOpenSettings={onOpenSyncSettings} />
+
         {/* Sync Status Indicator */}
         <HeaderSyncIndicator onOpenSyncSettings={onOpenSyncSettings} />
 
@@ -773,6 +778,26 @@ export function Header({
         </div>
       )}
     </>
+  );
+}
+
+function HeaderProfileBadge({ onOpenSettings }: { onOpenSettings?: () => void }) {
+  const { t } = useTranslation();
+  const hasMultipleProfiles = useProfileStore((s) => s.profiles.length > 1);
+  const name = useActiveProfileName();
+
+  if (!hasMultipleProfiles || !name) return null;
+
+  return (
+    <button
+      data-tauri-drag-region="false"
+      onClick={onOpenSettings}
+      title={t("settings.profiles.headerTooltip", { name })}
+      className="flex h-7 max-w-[160px] items-center gap-1.5 rounded-md px-2 mr-1 text-[11px] font-semibold text-[var(--primary)] bg-[var(--primary)]/10 hover:bg-[var(--primary)]/18 transition-colors"
+    >
+      <Users size={13} className="shrink-0" />
+      <span className="truncate">{name}</span>
+    </button>
   );
 }
 

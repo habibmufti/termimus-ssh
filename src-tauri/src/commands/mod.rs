@@ -3,6 +3,7 @@ use crate::db::Database;
 use crate::pty::PtyManager;
 use crate::sftp::{self, FileEntry, SftpManager};
 use crate::ssh::{SessionManager, SshAuth};
+use crate::profile::{self, ActiveProfile, Profile, ProfileStore};
 use crate::tunnel::TunnelManager;
 use crate::vault::VaultManager;
 use crate::ai::AiClient;
@@ -22,6 +23,9 @@ pub struct AppState {
     pub tunnel: Arc<TunnelManager>,
     pub pty: Arc<PtyManager>,
     pub ai: Arc<AiClient>,
+    /// Profile this process runs with; fixed until the app restarts.
+    pub profile: Arc<ActiveProfile>,
+    pub profiles: Arc<ProfileStore>,
 }
 
 #[derive(Serialize)]
@@ -110,8 +114,8 @@ pub fn vault_lock(state: State<AppState>) -> Result<(), String> {
 }
 
 // ── OS Keyring helpers ──────────────────────────────────────────────────────
-// Service + username identifiers used for every keyring entry.
-const KEYRING_SERVICE: &str = "termimus";
+// Every keyring entry lives under the active profile's service name
+// (`state.profile.keyring_service`), so profiles never share saved secrets.
 const KEYRING_USER: &str = "vault-derived-key";
 
 /// Persist the current in-memory derived key into the OS keyring (KWallet /
@@ -124,7 +128,7 @@ pub fn vault_keyring_save(state: State<AppState>) -> Result<(), String> {
         return Err("Vault is locked — unlock it first before enabling OS Keyring.".to_string());
     }
     let hex_key = state.vault.export_key_hex()?;
-    let entry = KeyringEntry::new(KEYRING_SERVICE, KEYRING_USER)
+    let entry = KeyringEntry::new(&state.profile.keyring_service, KEYRING_USER)
         .map_err(|e| format!("Keyring init failed: {e}"))?;
     entry
         .set_password(&hex_key)
@@ -134,7 +138,7 @@ pub fn vault_keyring_save(state: State<AppState>) -> Result<(), String> {
 
 /// Internal helper to unlock the vault from a stored OS Keyring entry.
 pub(crate) fn unlock_from_keyring_internal(state: &AppState) -> Result<bool, String> {
-    let entry = KeyringEntry::new(KEYRING_SERVICE, KEYRING_USER)
+    let entry = KeyringEntry::new(&state.profile.keyring_service, KEYRING_USER)
         .map_err(|e| format!("Keyring init failed: {e}"))?;
 
     let hex_key = match entry.get_password() {
@@ -189,8 +193,12 @@ pub fn vault_keyring_unlock(state: State<AppState>) -> Result<bool, String> {
 
 /// Check if a vault key is currently stored in the OS keyring.
 #[tauri::command]
-pub fn vault_keyring_has_key() -> Result<bool, String> {
-    let entry = KeyringEntry::new(KEYRING_SERVICE, KEYRING_USER)
+pub fn vault_keyring_has_key(state: State<AppState>) -> Result<bool, String> {
+    keyring_has_vault_key(&state.profile.keyring_service)
+}
+
+fn keyring_has_vault_key(service: &str) -> Result<bool, String> {
+    let entry = KeyringEntry::new(service, KEYRING_USER)
         .map_err(|e| format!("Keyring init failed: {e}"))?;
     match entry.get_password() {
         Ok(_) => Ok(true),
@@ -225,7 +233,7 @@ pub async fn vault_biometric_unlock(state: State<'_, AppState>) -> Result<bool, 
         return Err("Biometric authentication is not supported or enrolled on this device.".to_string());
     }
 
-    let has_key = vault_keyring_has_key().unwrap_or(false);
+    let has_key = keyring_has_vault_key(&state.profile.keyring_service).unwrap_or(false);
     if !has_key {
         return Err("No saved vault key found in OS Keyring. Please unlock with master password first to enable biometric unlock.".to_string());
     }
@@ -246,8 +254,12 @@ pub async fn vault_biometric_unlock(state: State<'_, AppState>) -> Result<bool, 
 /// Remove the stored key from the OS keyring (when user disables the feature
 /// or changes master password).
 #[tauri::command]
-pub fn vault_keyring_clear() -> Result<(), String> {
-    let entry = KeyringEntry::new(KEYRING_SERVICE, KEYRING_USER)
+pub fn vault_keyring_clear(state: State<AppState>) -> Result<(), String> {
+    clear_keyring_entry(&state.profile.keyring_service, KEYRING_USER)
+}
+
+fn clear_keyring_entry(service: &str, user: &str) -> Result<(), String> {
+    let entry = KeyringEntry::new(service, user)
         .map_err(|e| format!("Keyring init failed: {e}"))?;
     match entry.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
@@ -349,7 +361,7 @@ pub fn vault_change_password(
     state.vault.set_key(new_key);
 
     // 7. Clear stale keyring entry so user must re-enable with new key.
-    let _ = vault_keyring_clear();
+    let _ = clear_keyring_entry(&state.profile.keyring_service, KEYRING_USER);
 
     Ok(())
 }
@@ -361,7 +373,7 @@ pub fn vault_change_password(
 pub fn vault_reset(state: State<AppState>) -> Result<(), String> {
     state.vault.lock();
     // Clear keyring entry.
-    let _ = vault_keyring_clear();
+    let _ = clear_keyring_entry(&state.profile.keyring_service, KEYRING_USER);
     // Wipe all credential data and vault meta.
     state.db.reset_vault().map_err(|e| e.to_string())?;
     Ok(())
@@ -1637,7 +1649,7 @@ fn apply_backup_bundle(state: &AppState, bundle: &BackupBundle, replace_all: boo
     // *before* touching anything. If it can't be written, refuse to import
     // rather than proceed without a way back.
     let safety_snapshot_path = if replace_all {
-        Some(write_pre_restore_snapshot(&state.db)?)
+        Some(write_pre_restore_snapshot(&state.db, &state.profile.data_dir)?)
     } else {
         None
     };
@@ -1661,20 +1673,17 @@ fn apply_backup_bundle(state: &AppState, bundle: &BackupBundle, replace_all: boo
 /// How many `pre-restore-*.json` snapshots to keep; older ones are pruned.
 const PRE_RESTORE_SNAPSHOTS_KEPT: usize = 5;
 
-/// Export the current database to a timestamped, verified file under the app
-/// config dir and return its path. Timestamped names mean a retried or second
+/// Export the current database to a timestamped, verified file under the
+/// profile's data dir and return its path. Timestamped names mean a retried or second
 /// Replace All never overwrites the snapshot of the original data.
-fn write_pre_restore_snapshot(db: &Database) -> Result<String, String> {
+fn write_pre_restore_snapshot(db: &Database, data_dir: &Path) -> Result<String, String> {
     let snapshot = db
         .export_backup_bundle(env!("CARGO_PKG_VERSION"))
         .map_err(|e| format!("Could not snapshot current data before import: {e}"))?;
     let json = serde_json::to_string_pretty(&snapshot)
         .map_err(|e| format!("Could not serialize safety snapshot: {e}"))?;
 
-    let dir = dirs::config_dir()
-        .unwrap_or_else(|| std::path::PathBuf::from("."))
-        .join("termimus")
-        .join("restore-snapshots");
+    let dir = data_dir.join("restore-snapshots");
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("Could not create snapshot directory {}: {e}", dir.display()))?;
 
@@ -2027,8 +2036,8 @@ pub struct SyncSecrets {
 
 /// Store the sync secrets in the OS keyring. Empty secrets delete the entry.
 #[tauri::command]
-pub fn sync_secrets_save(auth_token: String, sync_password: String) -> Result<(), String> {
-    let entry = KeyringEntry::new(KEYRING_SERVICE, KEYRING_SYNC_USER)
+pub fn sync_secrets_save(state: State<AppState>, auth_token: String, sync_password: String) -> Result<(), String> {
+    let entry = KeyringEntry::new(&state.profile.keyring_service, KEYRING_SYNC_USER)
         .map_err(|e| format!("Keyring init failed: {e}"))?;
     if auth_token.is_empty() && sync_password.is_empty() {
         return match entry.delete_credential() {
@@ -2045,8 +2054,8 @@ pub fn sync_secrets_save(auth_token: String, sync_password: String) -> Result<()
 
 /// Load the sync secrets from the OS keyring (`None` if nothing is stored).
 #[tauri::command]
-pub fn sync_secrets_load() -> Result<Option<SyncSecrets>, String> {
-    let entry = KeyringEntry::new(KEYRING_SERVICE, KEYRING_SYNC_USER)
+pub fn sync_secrets_load(state: State<AppState>) -> Result<Option<SyncSecrets>, String> {
+    let entry = KeyringEntry::new(&state.profile.keyring_service, KEYRING_SYNC_USER)
         .map_err(|e| format!("Keyring init failed: {e}"))?;
     match entry.get_password() {
         Ok(json) => serde_json::from_str(&json)
@@ -2055,6 +2064,60 @@ pub fn sync_secrets_load() -> Result<Option<SyncSecrets>, String> {
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(e) => Err(format!("Keyring read failed: {e}")),
     }
+}
+
+// ── Profiles ────────────────────────────────────────────────────────────────
+// Isolated sets of local data (database, vault, keyring entries, sync config).
+// The app runs one profile at a time; switching restarts it.
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileList {
+    /// Profile this process is running with.
+    pub active_id: String,
+    pub profiles: Vec<Profile>,
+}
+
+#[tauri::command]
+pub fn profile_list(state: State<AppState>) -> ProfileList {
+    ProfileList {
+        active_id: state.profile.id.clone(),
+        profiles: state.profiles.list(),
+    }
+}
+
+#[tauri::command]
+pub fn profile_create(state: State<AppState>, name: String) -> Result<Profile, String> {
+    state.profiles.create(&name)
+}
+
+#[tauri::command]
+pub fn profile_rename(state: State<AppState>, id: String, name: String) -> Result<(), String> {
+    state.profiles.rename(&id, &name)
+}
+
+/// Delete a profile's OS keyring entries and local data. Data already
+/// pushed to that profile's sync server is left alone.
+#[tauri::command]
+pub fn profile_delete(state: State<AppState>, id: String) -> Result<(), String> {
+    state.profiles.delete(&id, &state.profile.id, |removed| {
+        let service = profile::keyring_service(&removed.id);
+        clear_keyring_entry(&service, KEYRING_USER)?;
+        clear_keyring_entry(&service, KEYRING_SYNC_USER)
+    })
+}
+
+/// Make `id` the active profile and restart the app into it. The restart goes
+/// through `RunEvent::ExitRequested`, which disconnects live SSH sessions
+/// properly (see `lib.rs`).
+#[tauri::command]
+pub fn profile_switch(app: AppHandle, state: State<AppState>, id: String) -> Result<(), String> {
+    if id == state.profile.id {
+        return Ok(());
+    }
+    state.profiles.set_active(&id)?;
+    app.request_restart();
+    Ok(())
 }
 
 /// Lists devices that have pushed revisions to the relay.

@@ -80,6 +80,17 @@ export interface ConnectedDevice {
   created_at: string;
 }
 
+export interface Profile {
+  id: string;
+  name: string;
+}
+
+export interface ProfileList {
+  /** Profile the app is currently running with. */
+  activeId: string;
+  profiles: Profile[];
+}
+
 export interface SyncTestResult {
   ok: boolean;
   serverVersion?: string;
@@ -499,6 +510,13 @@ export const api = {
     invoke<void>("sync_secrets_save", { authToken, syncPassword }),
   syncSecretsLoad: () =>
     invoke<{ authToken: string; syncPassword: string } | null>("sync_secrets_load"),
+
+  // Profiles: isolated local data sets; switching restarts the app
+  listProfiles: () => invoke<ProfileList>("profile_list"),
+  createProfile: (name: string) => invoke<Profile>("profile_create", { name }),
+  renameProfile: (id: string, name: string) => invoke<void>("profile_rename", { id, name }),
+  deleteProfile: (id: string) => invoke<void>("profile_delete", { id }),
+  switchProfile: (id: string) => invoke<void>("profile_switch", { id }),
 
   // AI Copilot & BYOK
   listAiProviders: () => invoke<AiProviderSummary[]>("ai_provider_list"),

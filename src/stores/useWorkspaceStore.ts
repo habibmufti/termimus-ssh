@@ -7,6 +7,7 @@ import {
   WorkspacePresetInput,
 } from "../lib/api";
 import { getPaneCountForLayout, isKnownPresetLayout } from "../lib/workspaceLayout";
+import { profileStorageKey } from "../lib/profile";
 
 export type { PresetLayoutType, PresetNode, WorkspacePreset, WorkspacePresetInput };
 
@@ -79,10 +80,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     try {
       let presets = await api.listWorkspacePresets();
 
-      // One-time automatic migration from legacy localStorage to SQLite
+      // One-time automatic migration from legacy localStorage to SQLite.
+      // Those presets predate profiles, so only the default profile owns them.
       if (presets.length === 0) {
         try {
-          const raw = localStorage.getItem("termimus_workspace_presets");
+          const raw = localStorage.getItem(profileStorageKey("termimus_workspace_presets"));
           if (raw) {
             const parsed = JSON.parse(raw);
             const legacyPresets: WorkspacePreset[] = parsed?.state?.presets || [];
@@ -99,7 +101,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
                   p.id
                 );
               }
-              localStorage.removeItem("termimus_workspace_presets");
+              localStorage.removeItem(profileStorageKey("termimus_workspace_presets"));
               presets = await api.listWorkspacePresets();
             }
           }

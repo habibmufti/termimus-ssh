@@ -1,6 +1,33 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import i18n, { SupportedLanguage } from "../i18n";
+import { profileStorageKey } from "../lib/profile";
+
+const DEFAULT_PROFILE_SETTINGS_KEY = "termimus_settings";
+// Settings belong to a profile: a work profile must not inherit OS-keyring
+// auto-unlock, biometrics or a laxer auto-lock policy enabled in another one.
+const SETTINGS_KEY = profileStorageKey(DEFAULT_PROFILE_SETTINGS_KEY);
+
+/**
+ * A profile opened for the first time starts with the default profile's
+ * display preferences, while every security setting keeps its default.
+ */
+function seedNewProfileSettings() {
+  if (SETTINGS_KEY === DEFAULT_PROFILE_SETTINGS_KEY) return;
+  try {
+    if (localStorage.getItem(SETTINGS_KEY) !== null) return;
+    const base = JSON.parse(localStorage.getItem(DEFAULT_PROFILE_SETTINGS_KEY) ?? "null")?.state;
+    if (!base) return;
+    const { language, selectToCopyPaste, useOscTitleAsTabName } = base;
+    localStorage.setItem(
+      SETTINGS_KEY,
+      JSON.stringify({ state: { language, selectToCopyPaste, useOscTitleAsTabName }, version: 0 })
+    );
+  } catch {
+    // Unreadable default settings: the new profile just starts from defaults.
+  }
+}
+seedNewProfileSettings();
 
 export type AutoLockPolicy =
   | "never"
@@ -52,7 +79,7 @@ export const useSettingsStore = create<SettingsState>()(
       },
     }),
     {
-      name: "termimus_settings",
+      name: SETTINGS_KEY,
       onRehydrateStorage: () => (state) => {
         if (state?.language) {
           void i18n.changeLanguage(state.language);

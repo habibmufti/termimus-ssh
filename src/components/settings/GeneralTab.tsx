@@ -6,6 +6,7 @@ import { SupportedLanguage, SUPPORTED_LANGUAGES } from "../../i18n";
 import { CustomSelect } from "../ui/CustomSelect";
 import { openExternalUrl } from "../../lib/openUrl";
 import kofiIcon from "../../assets/kofi.png";
+import { ProfilesSection } from "./ProfilesSection";
 
 export function GeneralTab() {
   const { t } = useTranslation();
@@ -45,6 +46,8 @@ export function GeneralTab() {
           </div>
         </div>
       </div>
+
+      <ProfilesSection />
 
       {/* ── Section 2: Software Updates ────────────────────────────────────── */}
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-low)] p-5 shadow-sm space-y-3">

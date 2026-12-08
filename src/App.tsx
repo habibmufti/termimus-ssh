@@ -27,6 +27,7 @@ import { SnippetModal } from "./components/snippets/SnippetModal";
 import { SettingsView } from "./components/settings/SettingsView";
 import { useKeychainStore } from "./stores/useKeychainStore";
 import { useUpdateStore } from "./stores/useUpdateStore";
+import { useProfileStore } from "./stores/useProfileStore";
 import { useAutoLock } from "./hooks/useAutoLock";
 import { useLiveSync } from "./hooks/useLiveSync";
 
@@ -105,6 +106,7 @@ function App() {
   useEffect(() => {
     refreshVault();
     useUpdateStore.getState().init();
+    useProfileStore.getState().load().catch((e) => console.warn("[Profiles] Could not load profiles:", e));
   }, [refreshVault]);
 
   useEffect(() => {

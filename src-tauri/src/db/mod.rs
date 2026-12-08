@@ -3,7 +3,7 @@ pub mod models;
 use parking_lot::ReentrantMutex;
 use rusqlite::{params, Connection, Result};
 use std::fs;
-use std::path::PathBuf;
+use std::path::Path;
 use models::{Folder, Host, Credential, KeychainItem, PortForwardRule, Snippet, KnownHost, BackupBundle, ImportSummary, Tombstone, WorkspacePreset, PresetNode, AiProvider};
 
 const SYNC_VAULT_MISMATCH_KEY: &str = "sync_vault_mismatch";
@@ -18,13 +18,13 @@ pub struct Database {
 }
 
 impl Database {
-    pub fn new() -> Result<Self> {
-        let db_path = get_database_path();
+    /// Open (creating if needed) the database file at `db_path`.
+    pub fn open(db_path: &Path) -> Result<Self> {
         if let Some(parent) = db_path.parent() {
             let _ = fs::create_dir_all(parent);
         }
 
-        let conn = Connection::open(&db_path)?;
+        let conn = Connection::open(db_path)?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
         let db = Database {
             conn: ReentrantMutex::new(conn),
@@ -1559,13 +1559,6 @@ impl Database {
             safety_snapshot_path: None, // filled in by the command layer
         })
     }
-}
-
-fn get_database_path() -> PathBuf {
-    let base_dir = dirs::config_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("termimus");
-    base_dir.join("termimus.db")
 }
 
 #[cfg(test)]

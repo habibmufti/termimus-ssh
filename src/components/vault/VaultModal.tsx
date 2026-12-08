@@ -12,6 +12,7 @@ import { useTunnelStore } from "../../stores/useTunnelStore";
 import { useKnownHostsStore } from "../../stores/useKnownHostsStore";
 import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
 import { api } from "../../lib/api";
+import { ProfilePicker } from "./ProfilePicker";
 
 export function VaultModal() {
   const { t } = useTranslation();
@@ -238,6 +239,8 @@ export function VaultModal() {
             </button>
           )}
         </div>
+
+        <ProfilePicker />
 
         {/* Tab switcher for uninitialized vault */}
         {!isInitialized && (
