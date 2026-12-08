@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
+import { Unicode11Addon } from "@xterm/addon-unicode11";
+import { WebglAddon } from "@xterm/addon-webgl";
 import { listen } from "@tauri-apps/api/event";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { useTranslation } from "react-i18next";
@@ -927,6 +929,13 @@ export function XtermView({ sessionId, hostId, visible, isFocused = true }: Xter
       const fitAddon = new FitAddon();
       term.loadAddon(fitAddon);
 
+      // Unicode 11 character widths, matching what remote shells (glibc
+      // wcwidth) assume. With xterm's default Unicode 6 table, emoji such as
+      // the ⚡ in zsh's agnoster root prompt take 1 cell here but 2 in zsh,
+      // which shifts the cursor and garbles line editing on that prompt.
+      term.loadAddon(new Unicode11Addon());
+      term.unicode.activeVersion = "11";
+
       const searchAddon = new SearchAddon({
         highlightLimit: 2000,
       });
@@ -935,10 +944,35 @@ export function XtermView({ sessionId, hostId, visible, isFocused = true }: Xter
 
       term.open(domWrapper);
 
+      // GPU renderer: it draws Powerline separators and box-drawing lines
+      // itself so they fill the whole cell, while the DOM renderer takes them
+      // from the font, leaving gaps above/below with our taller line height
+      // (agnoster/powerlevel arrows look cut off, htop borders are dashed).
+      // Skipped on Linux, where WebKitGTK loses the GL context when the
+      // terminal is hidden. A lost context (e.g. too many open terminals)
+      // drops back to the DOM renderer.
+      let webglAddon: WebglAddon | null = null;
+      if (!navigator.userAgent.includes("Linux")) {
+        try {
+          const addon = new WebglAddon();
+          addon.onContextLoss(() => {
+            addon.dispose();
+            if (webglAddon === addon) webglAddon = null;
+          });
+          term.loadAddon(addon);
+          webglAddon = addon;
+        } catch {
+          // WebGL unavailable: keep the DOM renderer.
+        }
+      }
+
       // Ensure xterm recalculates metrics once custom webfonts finish loading
       if (typeof document !== "undefined" && document.fonts?.ready) {
         document.fonts.ready.then(() => {
           try {
+            // Glyphs rasterized before the webfonts arrived are cached in
+            // the GPU atlas; drop them so they are redrawn with the real font.
+            webglAddon?.clearTextureAtlas();
             fitAddon.fit();
             term.refresh(0, term.rows - 1);
           } catch {

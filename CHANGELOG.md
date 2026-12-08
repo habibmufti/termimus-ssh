@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Prompts with emoji** — the terminal now uses the same character widths as
+  remote shells, so prompts containing emoji such as ⚡ (zsh's agnoster theme
+<<<<<<< HEAD
+  as root) no longer shift the cursor or garble line editing. (#90)
+=======
+  as root) no longer shift the cursor or garble line editing.
+- **Powerline prompts and box drawing** — on macOS and Windows the terminal now
+  draws Powerline arrows and box-drawing lines edge to edge, so prompt segments
+  (agnoster, powerlevel10k) join their arrows and htop/tmux borders are solid
+  instead of dashed.
+>>>>>>> 8f9afaf (fix(terminal): render Powerline and box-drawing glyphs with the WebGL renderer)
+
 ## [0.10.0] - 2026-11-26
 
 ### Added
